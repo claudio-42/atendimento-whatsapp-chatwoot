@@ -1,0 +1,15 @@
+# Copie para cloudflared/config.yml.
+# Crie o tunel com: cloudflared tunnel login && cloudflared tunnel create atendimento
+# O arquivo <ID>.json e o cert.pem gerados sao SECRETOS (ja estao no .gitignore).
+tunnel: SEU-TUNNEL-ID
+credentials-file: /etc/cloudflared/SEU-TUNNEL-ID.json
+
+ingress:
+  # Ponte Chatwoot -> Slack (painel e webhook)
+  - hostname: atendimento.example.com
+    path: ^/slack-bridge/
+    service: http://slack-bridge:8080
+  # Chatwoot
+  - hostname: atendimento.example.com
+    service: http://chatwoot:3000
+  - service: http_status:404

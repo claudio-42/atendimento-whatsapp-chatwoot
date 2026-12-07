@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enviar para o Slack</title>
+<style>
+  :root { --bg:#fff; --fg:#1f2937; --muted:#6b7280; --line:#e5e7eb; --card:#f9fafb; --accent:#4A154B; --ok:#16a34a; --warn:#b45309; --err:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111827; --fg:#e5e7eb; --muted:#9ca3af; --line:#374151; --card:#1f2937; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { padding:12px; }
+  h1 { font-size:15px; margin:0 0 2px; display:flex; align-items:center; gap:6px; }
+  .sub { color:var(--muted); font-size:12px; margin-bottom:10px; }
+  .box { border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; background:var(--card); }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  button { font:inherit; border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; width:100%; padding:8px; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.link { border:none; background:none; color:var(--muted); padding:2px 4px; text-decoration:underline; }
+  input[type=search], select { font:inherit; width:100%; padding:6px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px; }
+  .item { position:relative; border:2px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; background:var(--bg); }
+  .item.sel { border-color:var(--accent); }
+  .item input { position:absolute; top:6px; left:6px; width:18px; height:18px; z-index:2; }
+  .thumb { height:100px; display:flex; align-items:center; justify-content:center; background:var(--card); }
+  .thumb img { width:100%; height:100%; object-fit:cover; }
+  .ext { font-weight:700; font-size:18px; color:var(--muted); }
+  .meta { padding:4px 6px; font-size:11px; }
+  .name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sent { color:var(--ok); font-size:11px; }
+  .muted { color:var(--muted); }
+  .msg { margin-top:8px; font-size:13px; }
+  .msg.ok { color:var(--ok); } .msg.err { color:var(--err); } .msg.warn { color:var(--warn); }
+  .auto-on { color:var(--ok); font-weight:600; }
+  details summary { cursor:pointer; color:var(--muted); font-size:12px; }
+  ul { padding-left:18px; margin:6px 0; }
+  label.lbl { font-size:12px; color:var(--muted); display:block; margin:6px 0 3px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📤 Enviar para o Slack</h1>
+  <div class="sub" id="sub">Carregando…</div>
+
+  <div id="main" hidden>
+    <div class="box">
+      <label class="lbl" for="q">Destino (canal ou pessoa)</label>
+      <input type="search" id="q" placeholder="Buscar canal ou pessoa…" autocomplete="off">
+      <select id="dest" size="6" style="margin-top:6px"></select>
+      <div class="row" style="justify-content:space-between;margin-top:4px">
+        <span class="muted" style="font-size:11px">Canal privado não aparece? Convide o app <b>Chatwoot Bridge</b> nele.</span>
+        <button class="link" id="reloadDest">atualizar lista</button>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <b id="count">Arquivos</b>
+        <span>
+          <button class="link" id="selNew">selecionar não enviados</button>
+          <button class="link" id="selNone">limpar</button>
+        </span>
+      </div>
+      <div class="grid" id="grid"></div>
+      <div class="muted" id="empty" hidden>Nenhum arquivo nesta conversa ainda.</div>
+      <div style="margin-top:10px"><button class="primary" id="send" disabled>Enviar para o Slack</button></div>
+      <div class="msg" id="msg"></div>
+    </div>
+
+    <div class="box">
+      <b>🔁 Envio automático deste contato</b>
+      <div id="autoState" class="msg" style="margin-top:4px"></div>
+      <div class="row" style="margin-top:6px">
+        <button id="autoOn">Ligar para o destino selecionado</button>
+        <button id="autoOff" hidden>Desligar</button>
+      </div>
+      <details style="margin-top:8px" id="autoListBox">
+        <summary>Todos os contatos com envio automático</summary>
+        <ul id="autoList"></ul>
+      </details>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let convId = null, data = null, dests = null;
+  const selected = new Set();
+
+  function api(path, opts) {
+    opts = opts || {};
+    return fetch('/slack-bridge/api' + path, {
+      method: opts.method || 'GET', credentials: 'same-origin',
+      headers: { 'X-Bridge': '1', 'Content-Type': 'application/json' },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    }).then(async (r) => {
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('erro ' + r.status));
+      return j;
+    });
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function size(b) { if (!b) return ''; if (b < 1024 * 1024) return Math.round(b / 1024) + ' KB'; return (b / 1048576).toFixed(1) + ' MB'; }
+  function when(t) { if (!t) return ''; const d = new Date(typeof t === 'number' ? t * 1000 : t); return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+  function setMsg(text, cls) { $('msg').className = 'msg ' + (cls || ''); $('msg').textContent = text || ''; }
+
+  // ---- contexto vindo do Chatwoot
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== location.origin) return;
+    let d = ev.data; if (typeof d === 'string') { try { d = JSON.parse(d); } catch (_) { return; } }
+    if (!d || d.event !== 'appContext' || !d.data || !d.data.conversation) return;
+    const id = d.data.conversation.id;
+    if (id && id !== convId) { convId = id; selected.clear(); setMsg(''); load(); }
+  });
+  function askContext() { window.parent.postMessage('chatwoot-dashboard-app:fetch-info', '*'); }
+  askContext(); setInterval(askContext, 3000);
+
+  function load() {
+    return api('/context?conversation=' + encodeURIComponent(convId)).then((j) => {
+      data = j; render();
+      if (!j.slackReady) { $('sub').textContent = 'O Slack ainda não foi conectado. Fale com o administrador.'; }
+    }).catch((e) => { $('main').hidden = true; $('sub').textContent = e.message; });
+  }
+
+  function render() {
+    $('main').hidden = false;
+    $('sub').textContent = 'Contato: ' + data.contact.name + ' · você: ' + data.user.name;
+    const grid = $('grid'); grid.innerHTML = '';
+    $('empty').hidden = data.attachments.length > 0;
+    $('count').textContent = data.attachments.length + ' arquivo' + (data.attachments.length === 1 ? '' : 's');
+    data.attachments.forEach((a) => {
+      const el = document.createElement('div');
+      el.className = 'item' + (selected.has(a.id) ? ' sel' : '');
+      const isImg = a.file_type === 'image' && a.thumb_url;
+      const ext = (a.name.split('.').pop() || a.file_type || '').toUpperCase().slice(0, 5);
+      const sent = a.sent.length ? a.sent[a.sent.length - 1] : null;
+      el.innerHTML =
+        '<input type="checkbox"' + (selected.has(a.id) ? ' checked' : '') + '>' +
+        '<div class="thumb">' + (isImg ? '<img loading="lazy" src="' + esc(a.thumb_url) + '" alt="">' : '<span class="ext">' + esc(ext || 'ARQ') + '</span>') + '</div>' +
+        '<div class="meta"><div class="name" title="' + esc(a.name) + '">' + esc(a.name) + '</div>' +
+        '<div class="muted">' + esc(when(a.created_at)) + ' ' + esc(size(a.file_size)) + '</div>' +
+        (sent ? '<div class="sent" title="' + esc(a.sent.map((s) => s.dest + ' por ' + s.by + ' em ' + when(s.at)).join('\n')) + '">✅ ' + esc(sent.dest) + (a.sent.length > 1 ? ' +' + (a.sent.length - 1) : '') + '</div>' : '') +
+        '</div>';
+      el.addEventListener('click', (ev) => {
+        if (ev.target.tagName !== 'INPUT') { if (selected.has(a.id)) selected.delete(a.id); else selected.add(a.id); }
+        else { if (ev.target.checked) selected.add(a.id); else selected.delete(a.id); }
+        render();
+      });
+      grid.appendChild(el);
+    });
+    updateSend(); renderAuto();
+  }
+
+  function currentDest() {
+    const v = $('dest').value; if (!v) return null;
+    const [type, id] = v.split(':'); const o = $('dest').selectedOptions[0];
+    return { type, id, name: o ? o.textContent : '' };
+  }
+  function updateSend() {
+    const d = currentDest();
+    $('send').disabled = !selected.size || !d || !data || !data.slackReady;
+    $('send').textContent = selected.size ? ('Enviar ' + selected.size + ' arquivo' + (selected.size > 1 ? 's' : '') + (d ? ' para ' + d.name : '')) : 'Selecione os arquivos';
+    $('autoOn').disabled = !d || !data || !data.slackReady;
+  }
+
+  // ---- destinos
+  function loadDests(refresh) {
+    return api('/destinations' + (refresh ? '?refresh=1' : '')).then((j) => { dests = j; fillDests(); })
+      .catch((e) => { $('dest').innerHTML = ''; setMsg('Slack: ' + e.message, 'err'); });
+  }
+  function fillDests() {
+    if (!dests) return;
+    const q = $('q').value.trim().toLowerCase();
+    const prev = $('dest').value || localStorage.getItem('slackDest') || '';
+    const sel = $('dest'); sel.innerHTML = '';
+    const g1 = document.createElement('optgroup'); g1.label = 'Canais';
+    dests.channels.filter((c) => !q || c.name.toLowerCase().includes(q)).forEach((c) => {
+      const o = document.createElement('option'); o.value = 'channel:' + c.id; o.textContent = (c.private ? '🔒 ' : '#') + c.name; g1.appendChild(o);
+    });
+    const g2 = document.createElement('optgroup'); g2.label = 'Pessoas (mensagem direta)';
+    dests.users.filter((u) => !q || u.name.toLowerCase().includes(q)).forEach((u) => {
+      const o = document.createElement('option'); o.value = 'user:' + u.id; o.textContent = '@' + u.name; g2.appendChild(o);
+    });
+    if (g1.children.length) sel.appendChild(g1);
+    if (g2.children.length) sel.appendChild(g2);
+    if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    updateSend();
+  }
+  $('q').addEventListener('input', fillDests);
+  $('dest').addEventListener('change', () => { localStorage.setItem('slackDest', $('dest').value); updateSend(); });
+  $('reloadDest').addEventListener('click', () => loadDests(true));
+
+  // ---- selecao
+  $('selNew').addEventListener('click', () => { data.attachments.forEach((a) => { if (!a.sent.length) selected.add(a.id); }); render(); });
+  $('selNone').addEventListener('click', () => { selected.clear(); render(); });
+
+  // ---- enviar
+  $('send').addEventListener('click', () => {
+    const d = currentDest(); if (!d || !selected.size) return;
+    $('send').disabled = true; setMsg('Enviando ' + selected.size + ' arquivo(s)…');
+    api('/send', { method: 'POST', body: { conversation: convId, attachmentIds: [...selected], destination: { type: d.type, id: d.id } } })
+      .then((j) => {
+        const ok = j.results.filter((r) => r.ok).length, bad = j.results.filter((r) => !r.ok);
+        if (!bad.length) setMsg('✅ ' + ok + ' arquivo(s) enviado(s) para ' + j.destination, 'ok');
+        else setMsg(ok + ' enviado(s), ' + bad.length + ' com erro: ' + bad[0].error, 'warn');
+        selected.clear(); return load();
+      })
+      .catch((e) => setMsg('Erro: ' + e.message, 'err'))
+      .finally(updateSend);
+  });
+
+  // ---- automatico
+  function renderAuto() {
+    const a = data && data.auto;
+    if (a) {
+      $('autoState').innerHTML = '<span class="auto-on">LIGADO</span>: todo arquivo que <b>' + esc(data.contact.name) + '</b> mandar vai direto para <b>' + esc(a.destination.label) + '</b><br><span class="muted">ligado por ' + esc(a.by) + ' em ' + esc(when(a.at)) + '</span>';
+      $('autoOff').hidden = false; $('autoOn').textContent = 'Trocar para o destino selecionado';
+    } else {
+      $('autoState').innerHTML = '<span class="muted">Desligado. Escolha o destino acima e clique em ligar.</span>';
+      $('autoOff').hidden = true; $('autoOn').textContent = 'Ligar para o destino selecionado';
+    }
+  }
+  $('autoOn').addEventListener('click', () => {
+    const d = currentDest(); if (!d) return;
+    api('/auto', { method: 'POST', body: { conversation: convId, destination: { type: d.type, id: d.id } } })
+      .then((j) => { data.auto = j.auto; renderAuto(); loadAutoList(); setMsg('🔁 Envio automático ligado para ' + j.auto.destination.label, 'ok'); })
+      .catch((e) => setMsg('Erro: ' + e.message, 'err'));
+  });
+  $('autoOff').addEventListener('click', () => {
+    api('/auto', { method: 'POST', body: { conversation: convId, destination: null } })
+      .then(() => { data.auto = null; renderAuto(); loadAutoList(); setMsg('Envio automático desligado.', 'ok'); })
+      .catch((e) => setMsg('Erro: ' + e.message, 'err'));
+  });
+  function loadAutoList() {
+    return api('/auto').then((j) => {
+      const ul = $('autoList'); ul.innerHTML = '';
+      if (!j.list.length) { ul.innerHTML = '<li class="muted">nenhum</li>'; return; }
+      j.list.forEach((x) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<b>' + esc(x.contactName) + '</b> → ' + esc(x.destination.label) + ' <button class="link">remover</button>';
+        li.querySelector('button').addEventListener('click', () => {
+          if (!confirm('Desligar o envio automático de ' + x.contactName + '?')) return;
+          api('/auto/remove', { method: 'POST', body: { contactId: x.contactId } }).then(() => { loadAutoList(); if (data && String(data.contact.id) === String(x.contactId)) { data.auto = null; renderAuto(); } });
+        });
+        ul.appendChild(li);
+      });
+    }).catch(() => {});
+  }
+  $('autoListBox').addEventListener('toggle', loadAutoList);
+
+  loadDests(false);
+})();
+</script>
+</body>
+</html>

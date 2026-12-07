@@ -1,0 +1,113 @@
+name: atendimento-whatsapp
+x-base: &base
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+x-cw-env: &cw-env
+  RAILS_ENV: production
+  NODE_ENV: production
+  INSTALLATION_ENV: docker
+  SECRET_KEY_BASE: ${CHATWOOT_SECRET_KEY_BASE:?}
+  FRONTEND_URL: ${CHATWOOT_URL}
+  DEFAULT_LOCALE: pt_BR
+  FORCE_SSL: 'false'
+  ENABLE_ACCOUNT_SIGNUP: 'false'
+  POSTGRES_HOST: chatwoot-db
+  POSTGRES_DATABASE: chatwoot
+  POSTGRES_USERNAME: chatwoot
+  POSTGRES_PASSWORD: ${CHATWOOT_DB_PASSWORD:?}
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+  ACTIVE_STORAGE_SERVICE: local
+  RAILS_LOG_TO_STDOUT: 'true'
+  RACK_TIMEOUT_SERVICE_TIMEOUT: '60'
+services:
+  chatwoot-db:
+    <<: *base
+    image: ${CHATWOOT_DB_IMAGE:?}
+    environment:
+      POSTGRES_DB: chatwoot
+      POSTGRES_USER: chatwoot
+      POSTGRES_PASSWORD: ${CHATWOOT_DB_PASSWORD:?}
+    volumes:
+      - chatwoot_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U chatwoot -d chatwoot']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    <<: *base
+    image: ${REDIS_IMAGE:?}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    command: ['sh', '-c', 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory-policy noeviction']
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  chatwoot:
+    <<: *base
+    image: ${CHATWOOT_IMAGE:?}
+    entrypoint: docker/entrypoints/rails.sh
+    command: ['bundle', 'exec', 'rails', 's', '-p', '3000', '-b', '0.0.0.0']
+    environment: *cw-env
+    ports:
+      - '127.0.0.1:3009:3000'
+    volumes:
+      - chatwoot_storage:/app/storage
+    depends_on:
+      chatwoot-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+  chatwoot-worker:
+    <<: *base
+    image: ${CHATWOOT_IMAGE:?}
+    command: ['bundle', 'exec', 'sidekiq', '-C', 'config/sidekiq.yml']
+    environment: *cw-env
+    volumes:
+      - chatwoot_storage:/app/storage
+    depends_on:
+      chatwoot-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+  waha:
+    <<: *base
+    image: ${WAHA_IMAGE:?}
+    ports:
+      - '127.0.0.1:3000:3000'
+    environment:
+      WAHA_API_KEY: ${WAHA_API_KEY:?}
+      WAHA_API_KEY_PLAIN: ${WAHA_API_KEY:?}
+      WAHA_DASHBOARD_USERNAME: admin
+      WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD:?}
+      WHATSAPP_SWAGGER_USERNAME: admin
+      WHATSAPP_SWAGGER_PASSWORD: ${WAHA_DASHBOARD_PASSWORD:?}
+      WAHA_DASHBOARD_ENABLED: 'true'
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_BASE_URL: http://waha:3000
+      WAHA_PUBLIC_URL: ${WAHA_URL}
+      WAHA_APPS_ENABLED: 'true'
+      WAHA_APPS_ON: chatwoot
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      WAHA_PRINT_QR: 'false'
+      TZ: America/Sao_Paulo
+    volumes:
+      - waha_sessions:/app/.sessions
+      - waha_media:/app/.media
+    depends_on:
+      redis:
+        condition: service_healthy
+volumes:
+  chatwoot_db:
+  chatwoot_storage:
+  redis_data:
+  waha_sessions:
+  waha_media:

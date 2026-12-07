@@ -1,0 +1,56 @@
+# Camada de customizacao sobre o compose.yaml base.
+# Tudo o que foi desenvolvido no projeto entra aqui como volumes montados (sem fork das imagens oficiais).
+
+services:
+  chatwoot:
+    volumes:
+      # Regras de visibilidade/atribuicao de conversas (ver chatwoot-patches/visibilidade.rb)
+      - ./chatwoot-patches/visibilidade.rb:/app/config/initializers/zz_custom_visibilidade.rb:ro
+      # Libera somente o host interno do WAHA no SafeFetch do Chatwoot 4.17+
+      - ./chatwoot-patches/waha_rede_interna.rb:/app/config/initializers/zz_custom_waha_rede_interna.rb:ro
+      # CSS proprio injetado em todas as paginas (tamanho de fotos/figurinhas no chat)
+      - ./chatwoot-patches/estilo.rb:/app/config/initializers/zz_custom_estilo.rb:ro
+      - ./chatwoot-patches/custom.css:/app/public/custom.css:ro
+      # (Opcional) icones/favicon da empresa:
+      # - ./branding/public/favicon-32x32.png:/app/public/favicon-32x32.png:ro
+
+  chatwoot-worker:
+    volumes:
+      - ./chatwoot-patches/visibilidade.rb:/app/config/initializers/zz_custom_visibilidade.rb:ro
+      - ./chatwoot-patches/waha_rede_interna.rb:/app/config/initializers/zz_custom_waha_rede_interna.rb:ro
+
+  waha:
+    volumes:
+      - waha_sessions:/app/.sessions
+      - waha_media:/app/.media
+      # Patch de 1 linha no WAHA (ver waha-patches/README.md):
+      # - ./waha-patches/markdown.js:/app/dist/apps/chatwoot/messages/to/whatsapp/markdown.js:ro
+
+  # Tunel permanente da Cloudflare (https://SEU_DOMINIO -> Chatwoot). Sem portas abertas no roteador.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
+    depends_on:
+      - chatwoot
+
+  # Ponte Chatwoot -> Slack (painel dentro da conversa + envio automatico)
+  slack-bridge:
+    image: node:22-alpine
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "server.js"]
+    environment:
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      SLACK_BRIDGE_WEBHOOK_SECRET: ${SLACK_BRIDGE_WEBHOOK_SECRET:-}
+      PUBLIC_HOST: ${PUBLIC_HOST:?}
+      CHATWOOT_ACCOUNT_ID: ${CHATWOOT_ACCOUNT_ID:-1}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./slack-bridge/server.js:/app/server.js:ro
+      - ./slack-bridge/public:/app/public:ro
+      - ./slack-bridge/data:/app/data
+    depends_on:
+      - chatwoot

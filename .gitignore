@@ -1,0 +1,24 @@
+# Segredos e configuracao local
+.env
+.env.*
+!.env.example
+
+# Credenciais do tunel da Cloudflare
+cloudflared/*
+!cloudflared/config.example.yml
+
+# Dados e logs gerados em producao
+backups/
+*.sql
+*.dump
+slack-bridge/data/*
+!slack-bridge/data/.gitkeep
+monitor/state.json
+monitor/*.log
+
+# Identidade visual da empresa
+branding/
+
+# Backups de arquivos editados
+*.antes-*
+*.bak

@@ -1,0 +1,23 @@
+/* Ajustes visuais do Chatwoot (carregado em todas as paginas pelo patch estilo.rb) */
+
+/* Fotos no chat: tamanho parecido com o WhatsApp Web (ate ~330px), mantendo a proporcao.
+   Clicar na foto continua abrindo em tamanho real. */
+[data-bubble-name="image"] img {
+  max-width: min(330px, 100%) !important;
+  max-height: 330px !important;
+  width: auto !important;
+  height: auto !important;
+  object-fit: contain;
+}
+
+/* Figurinhas do WhatsApp (.webp): 190px como no WhatsApp */
+[data-bubble-name="image"] img[src*=".webp"] {
+  max-width: 190px !important;
+  max-height: 190px !important;
+}
+
+/* Videos no chat */
+[data-bubble-name="video"] video {
+  max-width: min(330px, 100%) !important;
+  max-height: 330px !important;
+}
